@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dem — когда выходить на улицу</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:16px;background:#f5f7f8;color:#17212b}
+select{width:100%;padding:10px;font-size:16px;margin:4px 0 12px;border-radius:8px}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px}
+#now{border-left:10px solid #999}
+.big{font-size:44px;font-weight:700}
+.row{display:flex;gap:8px;align-items:center;font-size:14px;margin:3px 0}
+.bar{height:12px;border-radius:6px}
+small{color:#5b6773}
+</style>
+</head>
+<body>
+<h1>Dem 🌬️</h1>
+<p>Когда сегодня лучше выйти на улицу</p>
+<label>Город<select id="city">
+<option value="43.24,76.89">Алматы</option>
+<option value="51.17,71.43">Астана</option>
+<option value="42.32,69.59">Шымкент</option>
+<option value="49.80,73.10">Караганда</option>
+<option value="49.95,82.61">Усть-Каменогорск</option>
+</select></label>
+<label>Кто вы<select id="who">
+<option value="adult">Взрослый</option>
+<option value="child">Родитель ребёнка</option>
+<option value="risk">Астма, болезни сердца или лёгких, беременность, пожилой возраст</option>
+<option value="sport">Бегаю или тренируюсь на улице</option>
+</select></label>
+<div class="card" id="now">Загрузка…</div>
+<div class="card" id="best"></div>
+<div class="card"><b>Прогноз PM2.5 на 24 часа, мкг/м³</b><div id="hours"></div></div>
+<small>Данные: прогнозная модель CAMS через <a href="https://open-meteo.com/">Open-Meteo</a>. Это оценка по крупному участку местности, а не показания датчика на вашей улице. Уровни упрощённые и не заменяют совет врача.</small>
+<script>
+const $ = id => document.getElementById(id);
+const LEVELS = [
+  {max:15, name:'Низкий', color:'#2e9e5b'},
+  {max:35, name:'Умеренный', color:'#d4a017'},
+  {max:55, name:'Высокий', color:'#e8731a'},
+  {max:Infinity, name:'Очень высокий', color:'#c0392b'}
+];
+const level = v => LEVELS.findIndex(l => v <= l.max);
+const ADVICE = {
+  adult:['Можно гулять и проветривать.','Долгие прогулки лучше сократить, если чувствуете дискомфорт.','Сократите время на улице, окна держите закрытыми.','Без нужды не выходите. На улице носите респиратор FFP2/KN95.'],
+  child:['Ребёнку можно гулять.','Гуляйте, но следите за кашлем и самочувствием.','Замените прогулку на короткую, без активных игр.','Оставьте ребёнка дома, окна закройте.'],
+  risk:['Обычный режим.','Сократите нагрузку на улице, лекарства держите при себе.','Оставайтесь в помещении, при симптомах обратитесь к врачу.','Не выходите без необходимости. При ухудшении звоните 103.'],
+  sport:['Хорошее время для тренировки.','Снизьте интенсивность.','Перенесите тренировку в помещение.','Не тренируйтесь на улице.']
+};
+let data = null, request = 0;
+
+function render(){
+  if(!data) return;
+  const {time, pm2_5} = data.hourly;
+  const nowLocal = new Date(Date.now() + data.utc_offset_seconds*1000).toISOString().slice(0,13);
+  const rows = time.map((t,i)=>({t, v:pm2_5[i]}))
+    .filter(r => r.t.slice(0,13) >= nowLocal && r.v != null).slice(0,24);
+  if(!rows.length){ fail(); return; }
+  const who = $('who').value, cur = rows[0], l = level(cur.v);
+  $('now').style.borderColor = LEVELS[l].color;
+  $('now').innerHTML = `<small>Сейчас</small><div class="big">${Math.round(cur.v)}</div>PM2.5, мкг/м³ · <b>${LEVELS[l].name}</b><p>${ADVICE[who][l]}</p>`;
+
+  // самое чистое окно из 2 часов подряд, только с 07:00 до 22:00
+  let best = null;
+  for(let i=0;i<rows.length-1;i++){
+    const h = Number(rows[i].t.slice(11,13));
+    if(h<7 || h>20) continue;
+    const avg = (rows[i].v + rows[i+1].v)/2;
+    if(!best || avg < best.avg) best = {i, avg, h};
+  }
+  if(best){
+    const day = rows[best.i].t.slice(0,10) === nowLocal.slice(0,10) ? 'сегодня' : 'завтра';
+    $('best').innerHTML = `<b>Самое чистое время для выхода</b><p class="big">${best.h}:00–${best.h+2}:00</p>${day}, в среднем ${Math.round(best.avg)} мкг/м³ (${LEVELS[level(best.avg)].name.toLowerCase()} уровень)`;
+  } else $('best').textContent = 'Нет данных для выбора времени.';
+
+  const top = Math.max(...rows.map(r=>r.v), 1);
+  $('hours').innerHTML = rows.map(r=>`<div class="row"><span>${r.t.slice(11,16)}</span><div class="bar" style="width:${r.v/top*70}%;background:${LEVELS[level(r.v)].color}"></div><span>${Math.round(r.v)}</span></div>`).join('');
+}
+
+function fail(){
+  $('now').textContent = 'Не удалось получить данные. Проверьте интернет и обновите страницу.';
+  $('best').textContent = ''; $('hours').textContent = '';
+}
+
+async function load(){
+  const id = ++request;
+  data = null;
+  $('now').style.borderColor = '#999';
+  $('now').textContent = 'Загрузка…'; $('best').textContent = ''; $('hours').textContent = '';
+  const [lat, lon] = $('city').value.split(',');
+  try{
+    const res = await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&hourly=pm2_5&timezone=auto&forecast_days=3`);
+    if(!res.ok) throw new Error(res.status);
+    const json = await res.json();
+    if(id !== request) return;
+    data = json; render();
+  }catch(e){ if(id === request) fail(); }
+}
+$('city').onchange = load;
+$('who').onchange = render;
+load();
+</script>
+</body>
+</html>
